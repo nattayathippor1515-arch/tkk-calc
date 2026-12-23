@@ -1,0 +1,283 @@
+<!doctype html>
+<html lang="th">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>TKK • สูตรคำนวณมุ้งลวด V1.1</title>
+<style>
+  body{font:16px system-ui;background:#edf3f4;color:#17343d;max-width:720px;margin:auto;padding:16px}
+  section{background:white;padding:16px;border-radius:12px;margin:12px 0;box-shadow:0 1px 3px rgba(0,0,0,0.06)}
+  input,select,button{font:inherit;padding:8px;max-width:100%}
+  input[type=number]{width:100px}
+  label{display:block;margin:8px 0}
+  button{background:#17665e;color:white;border:0;border-radius:8px;margin:3px;cursor:pointer}
+  button:hover{background:#124e48}
+  button.sec{background:#4f6d75}
+  td,th{padding:7px;border-bottom:1px solid #ddd;text-align:left}
+  table{width:100%;border-collapse:collapse}
+  *{box-sizing:border-box}
+  td{overflow-wrap:anywhere}
+  .warn{color:#b45309;font-size:14px}
+  .err{color:#b91c1c;font-size:14px}
+</style>
+</head>
+<body>
+<h1>TKK • สูตรคำนวณมุ้งลวด V1.1</h1>
+
+<section>
+  <label>
+    <select id="kind">
+      <option value="d">ประตู</option>
+      <option value="w">หน้าต่าง</option>
+    </select>
+    <select id="mode">
+      <option value="s">บานเลื่อน</option>
+      <option value="h">บานเปิด</option>
+    </select>
+    <select id="n">
+      <option value="1">1</option>
+      <option value="2">2</option>
+    </select> บาน
+  </label>
+  <label>กว้าง <input id="w" type="number" value="800"> สูง <input id="h" type="number" value="2000">
+    <select id="unit">
+      <option value="1">มม.</option>
+      <option value="10">ซม.</option>
+    </select>
+  </label>
+  <label>จำนวนชุด <input id="q" type="number" value="1" min="1"></label>
+  <label id="rr">
+    <input type="checkbox" id="rail"> มีรางเดี่ยว
+    <input id="rl" type="number" placeholder="ยาว มม.">
+    <input id="rn" type="number" value="2" min="0"> ชิ้น/ชุด
+  </label>
+  <label id="bb"><input type="checkbox" id="box"> เสริมกล่อง</label>
+  <button onclick="add()">เพิ่มงาน</button>
+  <button class="sec" onclick="jobs=[];render()">ล้างงาน</button>
+  <div id="jobs"></div>
+</section>
+
+<section>
+  <h2>ต้นทุนและราคาขาย</h2>
+  <div id="total"></div>
+</section>
+
+<section>
+  <h2>รายการซื้อวัสดุ <button class="sec" onclick="copyBuy()" style="font-size:13px;padding:4px 10px;float:right">คัดลอกรายการ</button></h2>
+  <table>
+    <thead><tr><th>รหัส</th><th>รายการ</th><th>จำนวน</th></tr></thead>
+    <tbody id="buy"></tbody>
+  </table>
+</section>
+
+<section>
+  <details>
+    <summary>ตั้งค่าราคา</summary>
+    <p style="font-size:14px;color:#4f6d75">หมายเหตุ: ราคาขายอ้างอิงประตูมาตรฐาน 80 × 200 ซม. 2,000 บาท และหน้าต่าง 60 × 110 ซม. 1,500 บาทต่อบาน บานคู่คูณสอง (4,000 / 3,000 บาท) อิงต้นทุนวัสดุ TKK หากต้นทุนเปลี่ยน สามารถปรับฐานราคาขายได้ตามความเหมาะสม</p>
+    <label>ฐานราคาประตู <input id="refd" type="number" min="1" value="2000" onchange="render()"></label>
+    <label>ฐานราคาหน้าต่าง <input id="refw" type="number" min="1" value="1500" onchange="render()"></label>
+    <div id="settings"></div>
+  </details>
+</section>
+
+<p style="font-size:13px;color:#4f6d75">ฉบับเตรียมอัปโหลด • สำหรับประมาณวัสดุ ไม่ใช่ใบตัด • ยังไม่มีระบบล็อกอิน • รหัส 05 ใช้ฉาก L 5 หุนเป็นค่าเริ่มต้น โปรดตรวจชนิดหน้างาน</p>
+
+<script>
+const $ = x => document.getElementById(x);
+const names = [
+  'กรอบมุ้งบานเลื่อน 1.2','กรอบประตูมีปีก','เส้นกลางมุ้ง','รางเดี่ยว','ฉาก L 5 หุน',
+  'ฉาก L 6 หุน','U 4 หุน','U 6 หุน','กล่อง 1 × 1.6','เส้นชนกลาง',
+  'มือจับบานเปิด','บานพับ','แม่เหล็ก','ยางกันยุง (ม.)','ชายกันแมลง (ม.)',
+  'มุมประตู','ผ้ามุ้ง (ม.)','วัสดุสิ้นเปลือง','ล้อบวกมุม','มือจับบานเลื่อน'
+];
+const prices = [405,335,145,150,130,160,150,210,400,270,20,20,15,20,50,5,35,null,25,20];
+const meterIdx = new Set([13, 14, 16]);
+let jobs = [];
+let lastBuyRows = [];
+
+$('settings').innerHTML = names.map((v, i) =>
+  i === 17 ? '' : `<label>${v} <input id="p${i}" type="number" min="0" step=".01" value="${prices[i] ?? ''}" onchange="render()"></label>`
+).join('');
+
+function toggle() {
+  $('rr').hidden = $('mode').value !== 's';
+  $('bb').hidden = $('mode').value !== 'h' || $('kind').value !== 'd';
+}
+$('mode').onchange = $('kind').onchange = toggle;
+toggle();
+
+function add() {
+  const W = +$('w').value * +$('unit').value;
+  const H = +$('h').value * +$('unit').value;
+  const n = +$('n').value;
+  const q = +$('q').value;
+  const d = $('kind').value === 'd';
+  const s = $('mode').value === 's';
+  const a = W / n - (s ? 0 : 8);
+  const b = H;
+  const useRail = s && $('rail').checked;
+
+  let rl = W, rn = 0;
+  if (useRail) {
+    const rawRl = $('rl').value.trim();
+    rl = rawRl === '' ? W : +rawRl;
+    rn = +$('rn').value;
+    if (!(rl > 0 && rl <= 6000 && Number.isInteger(rn) && rn >= 0 && rn <= 100)) {
+      alert('กรุณาตรวจความยาวและจำนวนรางเดี่ยว');
+      return;
+    }
+  }
+
+  if (!(a > (d ? (s ? 87 : 57) : 0) && a <= 6000 && b > 0 && b <= 6000 && Number.isInteger(q) && q > 0 && q <= 1000)) {
+    alert('ตรวจขนาดและจำนวน');
+    return;
+  }
+
+  jobs.push({ W, H, n, q, d, s, a, b, rl, rn, rail: useRail, box: !s && d && $('box').checked });
+  render();
+}
+
+function getPrice(i) {
+  const el = $('p' + i);
+  if (!el || el.value.trim() === '') return null;
+  const val = Number(el.value);
+  return val < 0 || Number.isNaN(val) ? null : val;
+}
+
+function render() {
+  const cuts = Array.from({ length: 10 }, () => []);
+  const u = Array(20).fill(0);
+  let cost = 0, sale = 0;
+  const missing = [];
+  const warn = [];
+
+  const cut = (i, l, k) => {
+    for (let x = 0; x < k; x++) cuts[i].push(l);
+  };
+
+  for (const j of jobs) {
+    const before = cost;
+    const prior = cuts.map(c => c.length);
+    const old = u.slice();
+    const { W, H, n, q, d, s, a, b } = j;
+    const k = n * q;
+
+    cut(s ? 0 : 1, a, 2 * k);
+    cut(s ? 0 : 1, b, 2 * k);
+    if (d) cut(2, a - (s ? 87 : 57), 2 * k);
+    if (j.rail) cut(3, j.rl, j.rn * q);
+    if (s && n === 1) cut(4, H, q);
+    if (s && n === 2) cut(9, H, q);
+    if (j.box) {
+      cut(8, W, q);
+      cut(8, H, 2 * q);
+    }
+
+    u[s ? 19 : 10] += (d ? 2 : 1) * k;
+    if (s) {
+      u[13] += b * k / 1000;
+      u[18] += 4 * k;
+    } else {
+      u[11] += (d ? 3 : 2) * k;
+      u[12] += (d ? 2 : 1) * k;
+      u[15] += (d ? 8 : 4) * k;
+      if (d) u[14] += a * k / 1000;
+    }
+    u[16] += b * k / 1000;
+    u[17] += k;
+    cost += (d ? 200 : 100) * k;
+
+    if (a > 1219.2) warn.push('หน้ากว้างเกินผ้ามุ้ง 48 นิ้ว');
+
+    let base = cost - before;
+    for (let i = 0; i < 20; i++) {
+      if (i === 17 || i === 3) continue;
+      const qty = i < 10 ? cuts[i].slice(prior[i]).reduce((x, y) => x + y, 0) / 6000 : u[i] - old[i];
+      base += qty * (getPrice(i) ?? 0);
+    }
+
+    const ref = Number($(d ? 'refd' : 'refw').value) || 0;
+    const rw = d ? 800 : 600;
+    const rh = d ? 2000 : 1100;
+    const ra = rw - (s ? 0 : 8);
+    const p = i => getPrice(i) ?? 0;
+
+    // ปรับเส้นกลาง/ฉาก L ใน refcost ให้ตรงกับจำนวนบาน
+    const slideMidIdx = n === 2 ? 9 : 4;
+    const refcost = (d ? 200 : 100)
+      + (2 * ra + 2 * rh) / 6000 * p(s ? 0 : 1)
+      + (d ? 2 * (ra - (s ? 87 : 57)) / 6000 * p(2) : 0)
+      + (s ? (rh / 6000 * p(slideMidIdx)) / n : 0)
+      + (d ? 2 : 1) * p(s ? 19 : 10)
+      + (s ? rh / 1000 * p(13) + 4 * p(18) : (d ? 3 : 2) * p(11) + (d ? 2 : 1) * p(12) + (d ? 8 : 4) * p(15) + (d ? ra / 1000 * p(14) : 0))
+      + rh / 1000 * p(16);
+
+    const baseSale = (W === rw * n && H === rh && !j.box)
+      ? ref * n * q
+      : (refcost > 0 ? (base / refcost) * ref : 0);
+
+    const railSale = j.rail ? (d ? 500 : 400) * j.rl / (d ? 800 : 600) * (j.rn / 2) * q : 0;
+    sale += baseSale + railSale;
+  }
+
+  for (let i = 0; i < 10; i++) {
+    const bins = [];
+    for (const l of cuts[i].sort((x, y) => y - x)) {
+      if (l > 6000) {
+        warn.push(names[i] + ' ยาวเกิน 6 เมตร');
+        continue;
+      }
+      const x = bins.findIndex(r => r >= l);
+      if (x < 0) bins.push(6000 - l);
+      else bins[x] -= l;
+    }
+    u[i] = bins.length;
+  }
+
+  for (let i = 0; i < 20; i++) {
+    if (i === 17 || !u[i]) continue;
+    const v = getPrice(i);
+    if (v === null) missing.push(names[i]);
+    else cost += (i < 10 ? cuts[i].reduce((x, y) => x + y, 0) / 6000 : u[i]) * v;
+  }
+
+  $('jobs').innerHTML = jobs.map((j, i) =>
+    `<p>${j.d ? 'ประตู' : 'หน้าต่าง'} ${j.s ? 'เลื่อน' : 'เปิด'} ${j.n} บาน ${j.W} × ${j.H} มม. × ${j.q} ชุด ${j.rail ? '(มีรางเดี่ยว) ' : ''}${j.box ? '(เสริมกล่อง) ' : ''}<button class="sec" onclick="jobs.splice(${i},1);render()">ลบ</button></p>`
+  ).join('');
+
+  lastBuyRows = names.map((v, i) => {
+    const val = meterIdx.has(i) ? +u[i].toFixed(2) : Math.ceil(u[i]);
+    const unit = i < 10 ? 'เส้น' : (meterIdx.has(i) ? 'ม.' : 'ชิ้น/ชุด');
+    return { code: String(i + 1).padStart(2, '0'), name: v, qty: val, unit };
+  });
+
+  $('buy').innerHTML = lastBuyRows.map(r =>
+    `<tr><td>${r.code}</td><td>${r.name}</td><td>${r.qty} ${r.qty > 0 ? r.unit : ''}</td></tr>`
+  ).join('');
+
+  let purchase = cost;
+  for (let i = 0; i < 10; i++) {
+    const v = getPrice(i) ?? 0;
+    purchase += (u[i] - cuts[i].reduce((x, y) => x + y, 0) / 6000) * v;
+  }
+
+  const hasMissing = missing.length > 0;
+  $('total').innerHTML = `
+    <p>${hasMissing ? 'ต้นทุนที่ทราบ (ยังไม่ครบ)' : 'ต้นทุนวัสดุตามความยาวใช้จริง'}: <b>${cost.toFixed(2)} บาท</b></p>
+    <p>ต้นทุนซื้อเต็มเส้น: <b>${purchase.toFixed(2)} บาท</b></p>
+    <p>ราคาขาย: <b>${hasMissing ? 'รอข้อมูลราคาครบ' : sale.toFixed(2) + ' บาท'}</b></p>
+    ${hasMissing ? `<p class="err">ขาดราคา: ${missing.join(', ')}</p>` : ''}
+    ${warn.length ? `<p class="warn">คำเตือน: ${[...new Set(warn)].join(' / ')}</p>` : ''}
+  `;
+}
+
+function copyBuy() {
+  const lines = lastBuyRows.filter(r => r.qty > 0).map(r => `${r.code} ${r.name}: ${r.qty} ${r.unit}`);
+  if (!lines.length) { alert('ยังไม่มีรายการวัสดุ'); return; }
+  navigator.clipboard.writeText(lines.join('\n')).then(() => alert('คัดลอกรายการซื้อวัสดุแล้ว'));
+}
+
+render();
+</script>
+</body>
+</html>
